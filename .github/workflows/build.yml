@@ -1,4 +1,4 @@
-name: Build Xiaozhi Theme
+name: Build Xiaozhi Cat Theme (English)
 
 on:
   push:
@@ -13,11 +13,6 @@ jobs:
     container:
       image: espressif/idf:release-v6.1
     steps:
-      - name: Get this patch
-        uses: actions/checkout@v7
-        with:
-          path: patch
-
       - name: Get Xiaozhi v2.6.1
         uses: actions/checkout@v7
         with:
@@ -25,29 +20,221 @@ jobs:
           ref: v2.6.1
           path: xiaozhi
 
-      - name: Apply patch
+      - name: Write the cat theme patch
         shell: bash
-        working-directory: xiaozhi
         run: |
-          git config --global --add safe.directory '*'
-          sed -i 's/\r$//' ../patch/neon.patch
-          git apply --verbose ../patch/neon.patch
+          cat > cat.patch <<'CAT_PATCH'
+          diff --git a/main/display/lcd_display.cc b/main/display/lcd_display.cc
+          index 7be9bad..9d1f4fb 100644
+          --- a/main/display/lcd_display.cc
+          +++ b/main/display/lcd_display.cc
+          @@ -20,6 +20,8 @@
+
+           #define TAG "LcdDisplay"
+
+          +static constexpr int kAvatarSize = 36;
+          +
+           LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
+           LV_FONT_DECLARE(BUILTIN_ICON_FONT);
+           LV_FONT_DECLARE(font_material_symbols_30_4);
+          @@ -36,8 +38,8 @@ void LcdDisplay::InitializeLcdThemes() {
+               light_theme->set_background_color(lv_color_hex(0xFFFFFF));
+               light_theme->set_text_color(lv_color_hex(0x000000));
+               light_theme->set_chat_background_color(lv_color_hex(0xE0E0E0));
+          -    light_theme->set_user_bubble_color(lv_color_hex(0x00FF00));
+          -    light_theme->set_assistant_bubble_color(lv_color_hex(0xDDDDDD));
+          +    light_theme->set_user_bubble_color(lv_color_hex(0xFFCB2E));
+          +    light_theme->set_assistant_bubble_color(lv_color_hex(0xFFFFFF));
+               light_theme->set_system_bubble_color(lv_color_hex(0xFFFFFF));
+               light_theme->set_system_text_color(lv_color_hex(0x000000));
+               light_theme->set_border_color(lv_color_hex(0x000000));
+          @@ -52,8 +54,8 @@ void LcdDisplay::InitializeLcdThemes() {
+               dark_theme->set_background_color(lv_color_hex(0x000000));
+               dark_theme->set_text_color(lv_color_hex(0xFFFFFF));
+               dark_theme->set_chat_background_color(lv_color_hex(0x1F1F1F));
+          -    dark_theme->set_user_bubble_color(lv_color_hex(0x00FF00));
+          -    dark_theme->set_assistant_bubble_color(lv_color_hex(0x222222));
+          +    dark_theme->set_user_bubble_color(lv_color_hex(0xB26A00));
+          +    dark_theme->set_assistant_bubble_color(lv_color_hex(0x2B2A4C));
+               dark_theme->set_system_bubble_color(lv_color_hex(0x000000));
+               dark_theme->set_system_text_color(lv_color_hex(0xFFFFFF));
+               dark_theme->set_border_color(lv_color_hex(0xFFFFFF));
+          @@ -403,8 +405,64 @@ void LcdDisplay::ShowEmotion() {
+               if (emotion_uses_image_ && gif_controller_ && !gif_controller_->IsPlaying()) {
+                   gif_controller_->Start();
+               }
+          +#if CONFIG_USE_WECHAT_MESSAGE_STYLE
+          +    LayoutEmotion();
+          +#endif
+          +}
+          +
+          +#if CONFIG_USE_WECHAT_MESSAGE_STYLE
+          +// Large and centered on an empty screen; an avatar beside the latest reply once there are bubbles.
+          +void LcdDisplay::LayoutEmotion() {
+          +    if (content_ == nullptr || emoji_image_ == nullptr || emoji_label_ == nullptr) {
+          +        return;
+          +    }
+          +    const int width = lv_image_get_src_width(emoji_image_);
+          +    const int bar =
+          +        lv_font_get_line_height(lv_obj_get_style_text_font(status_label_, LV_PART_MAIN)) + 8;
+          +    const int count = lv_obj_get_child_count(content_);
+          +    if (count == 0) {
+          +        lv_image_set_pivot(emoji_image_, 0, 0);
+          +        lv_image_set_scale(emoji_image_, LV_SCALE_NONE);
+          +        lv_obj_align(emoji_image_, LV_ALIGN_TOP_MID, 0, bar + 8);
+          +        return;
+          +    }
+          +
+          +    lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+          +    lv_obj_t* bubble = nullptr;
+          +    for (int i = count - 1; i >= 0 && bubble == nullptr; i--) {
+          +        lv_obj_t* child = lv_obj_get_child(content_, i);
+          +        auto type = static_cast<const char*>(lv_obj_get_user_data(child));
+          +        if (type != nullptr && strcmp(type, "assistant") == 0) {
+          +            bubble = child;
+          +        }
+          +    }
+          +    lv_area_t area{};
+          +    if (bubble != nullptr) {
+          +        lv_obj_get_coords(bubble, &area);
+          +    }
+          +    if (bubble == nullptr || !emotion_uses_image_ || width <= 0 || area.y2 < bar + kAvatarSize ||
+          +        area.y1 > height_ - kAvatarSize / 2) {
+          +        lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+          +        return;
+          +    }
+          +    lv_image_set_pivot(emoji_image_, 0, 0);
+          +    lv_image_set_scale(emoji_image_, LV_SCALE_NONE * kAvatarSize / width);
+          +    lv_obj_align(emoji_image_, LV_ALIGN_TOP_LEFT, 5, std::max<int>(area.y1, bar + 4));
+          +    lv_obj_remove_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+           }
+
+          +void LcdDisplay::ApplyAccentColor() {
+          +    if (network_label_ == nullptr || mute_label_ == nullptr || battery_label_ == nullptr) {
+          +        return;
+          +    }
+          +    const bool dark = current_theme_ != nullptr && current_theme_->name() == "dark";
+          +    const lv_color_t accent = lv_color_hex(dark ? 0xFFD54A : 0x8A5200);
+          +    lv_obj_set_style_text_color(network_label_, accent, 0);
+          +    lv_obj_set_style_text_color(mute_label_, accent, 0);
+          +    lv_obj_set_style_text_color(battery_label_, accent, 0);
+          +}
+          +#endif
+          +
+           #if CONFIG_USE_WECHAT_MESSAGE_STYLE
+           void LcdDisplay::SetupUI() {
+               // Prevent duplicate calls - if already called, return early
+          @@ -555,6 +613,12 @@ void LcdDisplay::SetupUI() {
+               lv_obj_set_style_text_font(emoji_label_, large_icon_font, 0);
+               lv_obj_set_style_text_color(emoji_label_, lvgl_theme->text_color(), 0);
+               lv_label_set_text(emoji_label_, MATERIAL_SYMBOLS_ROBOT_2);
+          +
+          +    ApplyAccentColor();
+          +    lv_obj_add_event_cb(
+          +        content_,
+          +        [](lv_event_t* e) { static_cast<LcdDisplay*>(lv_event_get_user_data(e))->LayoutEmotion(); },
+          +        LV_EVENT_SCROLL, this);
+           }
+           #if CONFIG_IDF_TARGET_ESP32P4
+           #define MAX_MESSAGES 40
+          @@ -633,7 +697,7 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
+
+               // Create a message bubble
+               lv_obj_t* msg_bubble = lv_obj_create(content_);
+          -    lv_obj_set_style_radius(msg_bubble, 8, 0);
+          +    lv_obj_set_style_radius(msg_bubble, 14, 0);
+               lv_obj_set_scrollbar_mode(msg_bubble, LV_SCROLLBAR_MODE_OFF);
+               lv_obj_set_style_border_width(msg_bubble, 0, 0);
+               lv_obj_set_style_pad_all(msg_bubble, lvgl_theme->spacing(4), 0);
+          @@ -645,6 +709,11 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
+               // Calculate bubble width constraints
+               lv_coord_t max_width = LV_HOR_RES * 85 / 100 - 16;  // 85% of screen width
+               lv_coord_t min_width = 20;
+          +    if (strcmp(role, "assistant") == 0) {
+          +        // Leave a column on the left for the avatar
+          +        lv_obj_set_style_margin_left(msg_bubble, kAvatarSize, 0);
+          +        max_width = LV_HOR_RES - kAvatarSize - 40;
+          +    }
+
+               // Let LVGL calculate the natural text width first
+               lv_obj_set_width(msg_text, LV_SIZE_CONTENT);
+          @@ -762,6 +831,8 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
+
+               // Store reference to the latest message label
+               chat_message_label_ = msg_text;
+          +    lv_obj_update_layout(content_);
+          +    LayoutEmotion();
+           }
+
+           void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
+          @@ -1276,20 +1347,9 @@ bool LcdDisplay::SetEmotion(const char* emotion) {
+               }
+
+           #if CONFIG_USE_WECHAT_MESSAGE_STYLE
+          -    // In WeChat message style, if emotion is neutral, don't display it
+          -    uint32_t child_count = lv_obj_get_child_cnt(content_);
+          -    if (strcmp(emotion, "neutral") == 0 && child_count > 0) {
+          -        // Keep the descriptor alive so clearing the last bubble can show it again.
+          -        if (gif_controller_) {
+          -            gif_controller_->Pause();
+          -        }
+          -
+          -        lv_obj_add_flag(emoji_image_, LV_OBJ_FLAG_HIDDEN);
+          -        lv_obj_add_flag(emoji_label_, LV_OBJ_FLAG_HIDDEN);
+          -    }
+          +    // The avatar layout decides whether, and how large, the emotion is shown.
+          +    LayoutEmotion();
+           #endif
+          -    // The WeChat style deliberately hides a neutral emotion. That is a choice about
+          -    // presentation, not a failure to honour the request, so `shown` stands as it was.
+               return shown;
+           }
+
+          @@ -1435,6 +1495,10 @@ void LcdDisplay::SetTheme(Theme* theme) {
+
+               // No errors occurred. Save theme to settings
+               Display::SetTheme(lvgl_theme);
+          +#if CONFIG_USE_WECHAT_MESSAGE_STYLE
+          +    ApplyAccentColor();
+          +    LayoutEmotion();
+          +#endif
+           }
+
+           void LcdDisplay::SetHideSubtitle(bool hide) {
+          diff --git a/main/display/lcd_display.h b/main/display/lcd_display.h
+          index a10988e..55128cb 100644
+          --- a/main/display/lcd_display.h
+          +++ b/main/display/lcd_display.h
+          @@ -36,6 +36,10 @@ protected:
+
+               void InitializeLcdThemes();
+               void ShowEmotion();
+          +
+          +    // Chat bubble layout only: large emotion when idle, avatar while chatting
+          +    void LayoutEmotion();
+          +    void ApplyAccentColor();
+               virtual bool Lock(int timeout_ms = 0) override;
+               virtual void Unlock() override;
+
+          CAT_PATCH
 
       - name: Build
         shell: bash
         working-directory: xiaozhi
         run: |
+          git config --global --add safe.directory '*'
+          git apply --verbose "$GITHUB_WORKSPACE/cat.patch"
           source "$IDF_PATH/export.sh"
           python scripts/build.py ostb-2st-wifi-double-mic-en \
             --name ostb-2st-wifi-double-mic-en \
-            --language vi-VN \
+            --language en-US \
             --wake-word wn9s_hijason \
             --build-options-json '{"display_style":"wechat"}'
-          cp build/merged-binary.bin ../firmware.bin
+          cp build/merged-binary.bin ../firmware_meo_en.bin
 
       - name: Upload firmware
         uses: actions/upload-artifact@v7
         with:
           name: firmware
-          path: firmware.bin
+          path: firmware_meo_en.bin
           if-no-files-found: error
