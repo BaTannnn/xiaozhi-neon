@@ -9,6 +9,10 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [firmware_lily, firmware_lily_loc_on]
     runs-on: ubuntu-latest
     container:
       image: espressif/idf:release-v6.1
@@ -24,6 +28,39 @@ jobs:
         shell: bash
         run: |
           cat > cat.patch <<'CAT_PATCH'
+          diff --git a/main/boards/ostb-2st-wifi-double-mic-en/ostb_2st_wifi_double_mic_en.cc b/main/boards/ostb-2st-wifi-double-mic-en/ostb_2st_wifi_double_mic_en.cc
+          index c937dbe..24ca87f 100644
+          --- a/main/boards/ostb-2st-wifi-double-mic-en/ostb_2st_wifi_double_mic_en.cc
+          +++ b/main/boards/ostb-2st-wifi-double-mic-en/ostb_2st_wifi_double_mic_en.cc
+          @@ -94,25 +94,15 @@ private:
+               }
+
+               void InitializeButtons() {
+          +        // One click starts a hands-free conversation; click again to interrupt or end it.
+                   boot_button_.OnClick([this]() {
+          +            power_save_timer_->WakeUp();
+                       auto& app = Application::GetInstance();
+                       if (app.GetDeviceState() == kDeviceStateStarting) {
+                           EnterWifiConfigMode();
+                           return;
+                       }
+          -        });
+          -        boot_button_.OnPressDown([this]() {
+          -            power_save_timer_->WakeUp();
+          -            auto& app = Application::GetInstance();
+          -            if (app.GetDeviceState() != kDeviceStateStarting) {
+          -                app.StartListening();
+          -            }
+          -        });
+          -        boot_button_.OnPressUp([this]() {
+          -            auto& app = Application::GetInstance();
+          -            if (app.GetDeviceState() != kDeviceStateStarting) {
+          -                app.StopListening();
+          -            }
+          +            app.ToggleChatState();
+                   });
+
+                   volume_up_button_.OnClick([this]() {
           diff --git a/main/display/lcd_display.cc b/main/display/lcd_display.cc
           index 7be9bad..9d1f4fb 100644
           --- a/main/display/lcd_display.cc
@@ -217,6 +254,36 @@ jobs:
                virtual void Unlock() override;
 
           CAT_PATCH
+          cat > noise.patch <<'NOISE_PATCH'
+          diff --git a/main/audio/engines/afe_audio_engine.cc b/main/audio/engines/afe_audio_engine.cc
+          index 27b230e..19324d0 100644
+          --- a/main/audio/engines/afe_audio_engine.cc
+          +++ b/main/audio/engines/afe_audio_engine.cc
+          @@ -134,7 +134,9 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
+               afe_config->aec_init = codec_->input_reference();
+               afe_config->aec_mode = AEC_MODE_FD_LOW_COST;
+               afe_config->aec_nlp_level = AEC_NLP_LEVEL_VERYAGGR;
+          -    afe_config->ns_init = false;
+          +    // WebRTC noise suppression needs no extra model.
+          +    afe_config->ns_init = true;
+          +    afe_config->afe_ns_mode = AFE_NS_MODE_WEBRTC;
+               afe_config->vad_init = kUseAfeForVoiceProcessing;
+               afe_config->vad_mode = VAD_MODE_0;
+               afe_config->vad_min_noise_ms = 100;
+          @@ -182,7 +184,11 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
+                       }
+                   }
+               }
+          -    afe_config->agc_init = false;
+          +    // Lift quiet or distant speech to a steady level.
+          +    afe_config->agc_init = true;
+          +    afe_config->agc_mode = AFE_AGC_MODE_WEBRTC;
+          +    afe_config->agc_compression_gain_db = 9;
+          +    afe_config->agc_target_level_dbfs = 3;
+               afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
+
+               ESP_LOGI(TAG, "Before AFE create: free=%u min=%u largest=%u",
+          NOISE_PATCH
 
       - name: Build
         shell: bash
@@ -224,17 +291,20 @@ jobs:
         run: |
           git config --global --add safe.directory '*'
           git apply --verbose "$GITHUB_WORKSPACE/cat.patch"
+          if [ "${{ matrix.name }}" = "firmware_lily_loc_on" ]; then
+            git apply --verbose "$GITHUB_WORKSPACE/noise.patch"
+          fi
           source "$IDF_PATH/export.sh"
           python scripts/build.py ostb-2st-wifi-double-mic-en \
             --name ostb-2st-wifi-double-mic-en \
             --language en-US \
-            --wake-word wn9s_hijason \
+            --wake-word wn9_hilili_tts \
             --build-options-json '{"display_style":"wechat"}'
-          cp build/merged-binary.bin ../firmware_meo_en.bin
+          cp build/merged-binary.bin "../${{ matrix.name }}.bin"
 
       - name: Upload firmware
         uses: actions/upload-artifact@v7
         with:
-          name: firmware
-          path: firmware_meo_en.bin
+          name: ${{ matrix.name }}
+          path: ${{ matrix.name }}.bin
           if-no-files-found: error
