@@ -1,0 +1,53 @@
+name: Build Xiaozhi Theme
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: Get this patch
+        uses: actions/checkout@v7
+        with:
+          path: patch
+
+      - name: Get Xiaozhi v2.6.1
+        uses: actions/checkout@v7
+        with:
+          repository: 78/xiaozhi-esp32
+          ref: v2.6.1
+          path: xiaozhi
+
+      - name: Apply patch
+        shell: bash
+        working-directory: xiaozhi
+        run: |
+          git config --global --add safe.directory '*'
+          sed -i 's/\r$//' ../patch/neon.patch
+          git apply --verbose ../patch/neon.patch
+
+      - name: Build
+        shell: bash
+        working-directory: xiaozhi
+        run: |
+          source "$IDF_PATH/export.sh"
+          python scripts/build.py ostb-2st-wifi-double-mic-en \
+            --name ostb-2st-wifi-double-mic-en \
+            --language vi-VN \
+            --wake-word wn9s_hijason \
+            --build-options-json '{"display_style":"wechat"}'
+          cp build/merged-binary.bin ../firmware.bin
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: firmware.bin
+          if-no-files-found: error
